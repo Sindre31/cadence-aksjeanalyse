@@ -16,6 +16,14 @@ Built from a Claude Design handoff (`Trading Timing Dashboard.html`, project
 - **Recommendation hero** — BUY / SELL / WAIT with confidence gauge, best/worst
   trading window, 3-month momentum, a live **"right now"** read of the current
   trading window (exchange-local clock) and an earnings-aware rationale.
+  A window is only named when its mean return survives a Bonferroni correction
+  for every window tested (|t| ≥ 3.2 for a 40-cell heatmap, 2.6 for the five
+  weekdays) — otherwise the hero says "None significant", which is the honest
+  answer for most instruments: across the corpus the cell t-statistics are
+  close to N(0,1), and the best of 40 noise cells always looks good. The
+  report countdown and the "report within 5 days → WAIT" override are applied
+  from today's date in the browser, not frozen at the weekly import
+  (`src/signal.js`, `npm test`).
 - **"When to trade" heatmap** — the signature: edge score per weekday × hour,
   computed from real Yahoo hourly bars (up to 730 days, exchange-local time).
   Cells whose mean return is statistically indistinguishable from noise
@@ -48,6 +56,7 @@ no backend, deploys anywhere static.
 src/App.jsx            dashboard, picker, hero, earnings, fund summary view
 src/charts.jsx         heatmap, bars, columns, intraday curve, gauge, earnings drift
 src/datasource.js      catalog/analytics/shard loaders + view builder
+src/signal.js          significance gate for windows, live earnings countdown/verdict
 src/styles.css         design system (Space Grotesk + IBM Plex, CSS variables)
 scripts/fetch_data.py    Nordnet + Yahoo importer (full corpus)
 scripts/update_prices.py price-only top-up (quotes, no analytics)

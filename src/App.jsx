@@ -4,8 +4,9 @@ import {
   Heatmap, BarChart, ColumnChart, IntradayCurve, Gauge, StatChip, EarningsChart, PeadCurve, fmtPct,
 } from './charts.jsx';
 import {
-  loadMeta, loadCatalog, fetchAnalytics, fetchDetail, searchCatalog, buildView,
+  loadMeta, loadCatalog, fetchAnalytics, fetchDetail, searchCatalog, buildView, inDays,
 } from './datasource.js';
+import { todayIn } from './signal.js';
 
 const TF_OPTS = ['1Y', '3Y', '5Y'];
 
@@ -139,7 +140,19 @@ function reportFlag(view) {
   if (!e || e.kind !== 'stock' || !e.next || e.next.daysUntil > 10) return null;
   const d = new Date(e.next.iso).getDay();
   if (d < 1 || d > 5) return null;
-  return { di: d - 1, label: `${e.next.label} report lands here — ${e.next.date} (in ${e.next.daysUntil} days)` };
+  return { di: d - 1, label: `${e.next.label} report lands here — ${e.next.date} (${inDays(e.next.daysUntil)})` };
+}
+
+/* Why the hero names no window — shown as a tooltip on "None significant". */
+const WINDOW_NONE_TIP = (w) => (w && w.tested
+  ? `None of the ${w.tested} windows tested clears |t| ≥ ${w.crit.toFixed(1)} — the bar for comparing ${w.tested} at once.`
+  : 'Too few observations to test.');
+
+/* A "best" bucket, or an explicit none when nothing clears the bar. */
+function BestChip({ label, row, test, suffix = '' }) {
+  return row
+    ? <StatChip label={label} value={row.key + suffix} sub={`edge ${row.edge} · t ${row.t}`} />
+    : <StatChip label={label} value="None" sub={test && test.tested ? `none clears |t| ≥ ${test.crit.toFixed(1)}` : 'too few sessions'} />;
 }
 
 function VerdictPill({ verdict }) {
@@ -213,8 +226,8 @@ function EarningsSection({ view }) {
           <div className={'earn-next' + (verdictClose ? ' soon' : '')}>
             <span className="earn-next-lbl">Next report</span>
             <span className="earn-next-q">{e.next ? e.next.label : '—'}</span>
-            <span className="earn-next-date">{e.next ? e.next.date : 'not announced'}</span>
-            <span className="earn-next-cd">{e.next ? `in ${e.next.daysUntil} days` : ''}</span>
+            <span className="earn-next-date">{e.next ? e.next.date : e.nextPassed ? `after ${e.nextPassed.date}` : 'not announced'}</span>
+            <span className="earn-next-cd">{e.next ? inDays(e.next.daysUntil) : ''}</span>
           </div>
           <div className="earn-facts">
             <div className="earn-fact"><span>Report-day move</span><b>±{e.reportDayMove}%</b></div>
@@ -392,7 +405,10 @@ export default function App() {
   }, []);
 
   const isFund = data && data.instrument.kind === 'fund';
-  const view = useMemo(() => (data && !isFund ? buildView(data, tf) : null), [data, isFund, tf]);
+  // Recomputed when the date rolls over where the instrument trades, so the
+  // report countdown cannot go stale in an open tab (the minute tick re-renders).
+  const today = data ? todayIn(data.instrument.tz) : null;
+  const view = useMemo(() => (data && !isFund ? buildView(data, tf, today) : null), [data, isFund, tf, today]);
   const rec = view && view.recommendation;
   const now = view && nowInfo(view);
   const report = view && reportFlag(view);
@@ -449,16 +465,20 @@ export default function App() {
               <div className="hero-window">
                 <div className="hw-item">
                   <span className="hw-lbl">Best window</span>
-                  <span className="hw-val">
-                    {rec.bestWindow.day}{rec.bestWindow.hour != null ? ` · ${rec.bestWindow.hour}:00–${+rec.bestWindow.hour + 1}:00` : ''}
-                  </span>
+                  {rec.bestWindow
+                    ? <span className="hw-val">
+                        {rec.bestWindow.day}{rec.bestWindow.hour != null ? ` · ${rec.bestWindow.hour}:00–${+rec.bestWindow.hour + 1}:00` : ''}
+                      </span>
+                    : <span className="hw-val muted" title={WINDOW_NONE_TIP(rec.windowTest)}>None significant</span>}
                 </div>
                 <div className="hw-sep"></div>
                 <div className="hw-item">
                   <span className="hw-lbl">Avoid</span>
-                  <span className="hw-val muted">
-                    {rec.worstWindow.day}{rec.worstWindow.hour != null ? ` · ${rec.worstWindow.hour}:00` : ''}
-                  </span>
+                  {rec.worstWindow
+                    ? <span className="hw-val muted">
+                        {rec.worstWindow.day}{rec.worstWindow.hour != null ? ` · ${rec.worstWindow.hour}:00` : ''}
+                      </span>
+                    : <span className="hw-val muted" title={WINDOW_NONE_TIP(rec.windowTest)}>None significant</span>}
                 </div>
                 <div className="hw-sep"></div>
                 <div className="hw-item">
@@ -486,11 +506,11 @@ export default function App() {
             <div className="hero-gauge">
               <Gauge value={rec.confidence} verdict={rec.verdict} />
               <div className="hero-stats">
-                <StatChip label="Best weekday" value={view.bestDay.key} sub={`edge ${view.bestDay.edge}`} />
-                {view.bestHour
-                  ? <StatChip label="Best hour" value={view.bestHour.key + ':00'} sub={`edge ${view.bestHour.edge}`} />
-                  : <StatChip label="Best month" value={view.bestMonth.key} sub={`edge ${view.bestMonth.edge}`} />}
-                <StatChip label="Best month" value={view.bestMonth.key} sub={`edge ${view.bestMonth.edge}`} />
+                <BestChip label="Best weekday" row={view.bestDay} test={view.bucketTests.day} />
+                {view.hour
+                  ? <BestChip label="Best hour" row={view.bestHour} test={view.bucketTests.hour} suffix=":00" />
+                  : <BestChip label="Best month" row={view.bestMonth} test={view.bucketTests.month} />}
+                <BestChip label="Best month" row={view.bestMonth} test={view.bucketTests.month} />
                 <StatChip label="Sessions" value={view.sampleSize.toLocaleString('en-GB')} sub={`${tf} sample`} />
               </div>
             </div>
@@ -510,7 +530,7 @@ export default function App() {
 
           {/* ---- weekday ---- */}
           <Card title="Best day of week" sub="Edge score by weekday" span={4}>
-            <BarChart rows={view.weekday} metric="edge" highlightKey={view.bestDay.key} max={100} />
+            <BarChart rows={view.weekday} metric="edge" highlightKey={view.bestDay && view.bestDay.key} max={100} />
           </Card>
 
           {/* ---- intraday ---- */}
@@ -522,12 +542,12 @@ export default function App() {
 
           {/* ---- month ---- */}
           <Card title="Seasonality" sub="Edge score by month" span={4}>
-            <ColumnChart rows={view.month} metric="edge" highlightKey={view.bestMonth.key} max={100} />
+            <ColumnChart rows={view.month} metric="edge" highlightKey={view.bestMonth && view.bestMonth.key} max={100} />
           </Card>
 
           {/* ---- return per period ---- */}
           <Card title="Average return" sub="Mean session return by weekday" span={4}>
-            <BarChart rows={view.weekday} metric="ret" highlightKey={view.bestDay.key} />
+            <BarChart rows={view.weekday} metric="ret" highlightKey={view.bestDay && view.bestDay.key} />
           </Card>
 
           {/* ---- volume / liquidity (hidden when no volume data, e.g. indices) ---- */}

@@ -11,7 +11,12 @@
      /data/meta.json     — asOf + counts + pricesAsOf
    ============================================================================ */
 
+import { pickWindows, pickBucket, liveEarnings, liveVerdict, todayIn } from './signal.js';
+
 const SHARDS = 256;
+
+/* "today", "in 1 day", "in 12 days" */
+export const inDays = (n) => (n === 0 ? 'today' : `in ${n} day${n === 1 ? '' : 's'}`);
 
 let _catalog = null;
 let _catalogPromise = null;
@@ -95,15 +100,27 @@ export function searchCatalog(catalog, q, limit = 50) {
 }
 
 /* ---- shape one (analytics, timeframe) into the view the UI renders -------- */
-export function buildView(a, tf) {
+export function buildView(a, tf, todayIso) {
   if (!a) return null;
   const t = a.tf[tf] || a.tf[Object.keys(a.tf)[0]];
   if (!t) return null;
-  const rec = t.recommendation;
-  const earnings = a.earnings;
-  const bestDay = t.weekday.reduce((x, y) => (y.edge > x.edge ? y : x));
-  const bestMonth = t.month.reduce((x, y) => (y.edge > x.edge ? y : x));
-  const bestHour = t.hour ? t.hour.reduce((x, y) => (y.edge > x.edge ? y : x)) : null;
+  const today = todayIso || todayIn(a.instrument.tz);
+  // Counted from today, not from the weekly import.
+  const earnings = liveEarnings(a.earnings, today);
+  const rec = { ...t.recommendation, ...liveVerdict(t.recommendation, a.momentum, earnings) };
+  // Named only when they survive a correction for every window tested.
+  const windows = pickWindows(t, a.daysAxis, a.hoursAxis);
+  rec.bestWindow = windows.best;
+  rec.worstWindow = windows.worst;
+  rec.windowTest = { tested: windows.tested, crit: windows.crit, unit: windows.unit };
+  // Same bar for the single-axis "best" buckets: null unless one stands out
+  // among the weekdays / hours / months it was compared with.
+  const dayTest = pickBucket(t.weekday);
+  const monthTest = pickBucket(t.month);
+  const hourTest = t.hour ? pickBucket(t.hour) : null;
+  const bestDay = dayTest.best;
+  const bestMonth = monthTest.best;
+  const bestHour = hourTest ? hourTest.best : null;
   const m3 = a.momentum.m3;
 
   const headline = rec.earningsSoon ? 'Hold off — earnings ahead'
@@ -112,12 +129,21 @@ export function buildView(a, tf) {
     : 'No decisive timing edge';
 
   const rationale = [];
-  if (rec.bestWindow && rec.bestWindow.hour != null) {
-    rationale.push(`Strongest edge clusters on ${rec.bestWindow.day} around ${rec.bestWindow.hour}:00–${+rec.bestWindow.hour + 1}:00 (edge ${rec.bestWindow.edge}/100).`);
-  } else if (rec.bestWindow) {
-    rationale.push(`Strongest edge clusters on ${rec.bestWindow.day} (edge ${rec.bestWindow.edge}/100).`);
+  const span = (w) => (w.hour != null ? `${w.day} ${w.hour}:00–${+w.hour + 1}:00` : w.day);
+  const stat = (w) => `${w.ret >= 0 ? '+' : ''}${w.ret}% per ${windows.unit} on average, n=${w.n}, t=${w.t}`;
+  const bar = `|t| ≥ ${windows.crit.toFixed(1)} across the ${windows.tested} ${windows.unit === 'hour' ? 'weekday × hour windows' : 'weekdays'} tested`;
+  if (rec.bestWindow) {
+    rationale.push(`${span(rec.bestWindow)} has been reliably stronger (${stat(rec.bestWindow)}) — it clears ${bar}.`);
   }
-  rationale.push(`${bestDay.key} is the most favourable weekday; ${bestMonth.key} leads the seasonal pattern.`);
+  if (rec.worstWindow) {
+    rationale.push(`${span(rec.worstWindow)} has been reliably weaker (${stat(rec.worstWindow)}).`);
+  }
+  if (!rec.bestWindow && !rec.worstWindow && windows.tested > 0) {
+    rationale.push(`No window stands out: none clears ${bar}. Differences this size are what chance alone produces.`);
+  }
+  if (bestDay) rationale.push(`${bestDay.key} has been the reliably stronger weekday (t=${bestDay.t}, n=${bestDay.n}).`);
+  if (bestMonth) rationale.push(`${bestMonth.key} has been the reliably stronger month (t=${bestMonth.t}, n=${bestMonth.n} sessions).`);
+  if (!bestDay && !bestMonth) rationale.push('No weekday or calendar month stands out from the rest either.');
   rationale.push(
     rec.verdict === 'BUY'
       ? `Momentum is positive (${m3 >= 0 ? '+' : ''}${m3}% over 3 months) and aligns with favourable session patterns.`
@@ -128,11 +154,11 @@ export function buildView(a, tf) {
   if (earnings && earnings.kind === 'stock' && earnings.next) {
     const e = earnings.next;
     if (rec.earningsSoon) {
-      rationale.unshift(`${e.label} report in ${e.daysUntil} day${e.daysUntil === 1 ? '' : 's'} (${e.date}) — volatility spikes around results; most edges break down through the print.`);
+      rationale.unshift(`${e.label} report ${inDays(e.daysUntil)} (${e.date}) — volatility spikes around results; most edges break down through the print.`);
     } else if (earnings.reportDayMove != null) {
-      rationale.push(`Next report ${e.label} on ${e.date} (in ${e.daysUntil} days). Report-day moves average ±${earnings.reportDayMove}%, with elevated volatility for ~${earnings.postElevatedSessions} sessions after.`);
+      rationale.push(`Next report ${e.label} on ${e.date} (${inDays(e.daysUntil)}). Report-day moves average ±${earnings.reportDayMove}%, with elevated volatility for ~${earnings.postElevatedSessions} sessions after.`);
     } else {
-      rationale.push(`Next report ${e.label} on ${e.date} (in ${e.daysUntil} days).`);
+      rationale.push(`Next report ${e.label} on ${e.date} (${inDays(e.daysUntil)}).`);
     }
   } else if (earnings && earnings.kind === 'index' && earnings.peakMonths?.length) {
     rationale.push(`Reporting season peaks in ${earnings.peakMonths.join(', ')} — expect broader swings as constituents report.`);
@@ -154,6 +180,7 @@ export function buildView(a, tf) {
     hoursAxis: a.hoursAxis,
     monthsAxis: a.monthsAxis,
     bestDay, bestMonth, bestHour,
+    bucketTests: { day: dayTest, month: monthTest, hour: hourTest },
     recommendation: { ...rec, headline, rationale },
   };
 }
