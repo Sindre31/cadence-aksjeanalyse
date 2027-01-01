@@ -668,10 +668,7 @@ def analytics_for(s):
 
         win_all = float((r > 0).mean() * 100)
         earnings_soon = bool(earn and earn.get("next") and earn["next"]["daysUntil"] <= 5)
-        if earnings_soon:
-            verdict = "WAIT"
-            confidence = int(clamp(70 + abs(mom3) / 2, 70, 88))
-        elif mom3 > 5 and mom12 > 0:
+        if mom3 > 5 and mom12 > 0:
             verdict = "BUY"
             confidence = int(clamp(55 + mom3 / 2 + (win_all - 50), 55, 92))
         elif mom3 < -5 and mom12 < 0:
@@ -680,11 +677,19 @@ def analytics_for(s):
         else:
             verdict = "WAIT"
             confidence = int(clamp(48 + abs(mom3), 48, 74))
+        # The verdict underneath the earnings override. This file is a week old
+        # by the time most people read it, and "report within 5 sessions" stops
+        # being true long before the next run — the page re-applies the override
+        # from today's date (src/signal.js) and needs this to fall back on.
+        base = dict(verdict=verdict, confidence=confidence)
+        if earnings_soon:
+            verdict = "WAIT"
+            confidence = int(clamp(70 + abs(mom3) / 2, 70, 88))
 
         tf_out[tf] = dict(
             sampleSize=int(len(r)), intradayDays=intraday_days,
             weekday=weekday, hour=hour_rows, month=month, matrix=matrix,
-            recommendation=dict(verdict=verdict, confidence=confidence,
+            recommendation=dict(verdict=verdict, confidence=confidence, base=base,
                                 bestWindow=best, worstWindow=worst,
                                 earningsSoon=earnings_soon),
         )
