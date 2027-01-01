@@ -11,7 +11,7 @@
      /data/meta.json     — asOf + counts + pricesAsOf
    ============================================================================ */
 
-import { pickWindows, liveEarnings, liveVerdict, todayIn } from './signal.js';
+import { pickWindows, pickBucket, liveEarnings, liveVerdict, todayIn } from './signal.js';
 
 const SHARDS = 256;
 
@@ -113,9 +113,14 @@ export function buildView(a, tf, todayIso) {
   rec.bestWindow = windows.best;
   rec.worstWindow = windows.worst;
   rec.windowTest = { tested: windows.tested, crit: windows.crit, unit: windows.unit };
-  const bestDay = t.weekday.reduce((x, y) => (y.edge > x.edge ? y : x));
-  const bestMonth = t.month.reduce((x, y) => (y.edge > x.edge ? y : x));
-  const bestHour = t.hour ? t.hour.reduce((x, y) => (y.edge > x.edge ? y : x)) : null;
+  // Same bar for the single-axis "best" buckets: null unless one stands out
+  // among the weekdays / hours / months it was compared with.
+  const dayTest = pickBucket(t.weekday);
+  const monthTest = pickBucket(t.month);
+  const hourTest = t.hour ? pickBucket(t.hour) : null;
+  const bestDay = dayTest.best;
+  const bestMonth = monthTest.best;
+  const bestHour = hourTest ? hourTest.best : null;
   const m3 = a.momentum.m3;
 
   const headline = rec.earningsSoon ? 'Hold off — earnings ahead'
@@ -136,7 +141,9 @@ export function buildView(a, tf, todayIso) {
   if (!rec.bestWindow && !rec.worstWindow && windows.tested > 0) {
     rationale.push(`No window stands out: none clears ${bar}. Differences this size are what chance alone produces.`);
   }
-  rationale.push(`${bestDay.key} is the most favourable weekday; ${bestMonth.key} leads the seasonal pattern.`);
+  if (bestDay) rationale.push(`${bestDay.key} has been the reliably stronger weekday (t=${bestDay.t}, n=${bestDay.n}).`);
+  if (bestMonth) rationale.push(`${bestMonth.key} has been the reliably stronger month (t=${bestMonth.t}, n=${bestMonth.n} sessions).`);
+  if (!bestDay && !bestMonth) rationale.push('No weekday or calendar month stands out from the rest either.');
   rationale.push(
     rec.verdict === 'BUY'
       ? `Momentum is positive (${m3 >= 0 ? '+' : ''}${m3}% over 3 months) and aligns with favourable session patterns.`
@@ -173,6 +180,7 @@ export function buildView(a, tf, todayIso) {
     hoursAxis: a.hoursAxis,
     monthsAxis: a.monthsAxis,
     bestDay, bestMonth, bestHour,
+    bucketTests: { day: dayTest, month: monthTest, hour: hourTest },
     recommendation: { ...rec, headline, rationale },
   };
 }

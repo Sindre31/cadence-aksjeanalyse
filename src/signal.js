@@ -70,6 +70,17 @@ export function pickWindows(t, daysAxis, hoursAxis) {
   };
 }
 
+/* The bucket of one family (weekdays, hours or months) worth calling "best":
+   the one with the highest mean-return t, if it clears the bar for the number
+   of buckets in that family. Same rule as pickWindows, one family at a time. */
+export function pickBucket(rows) {
+  const tested = (rows || []).filter(r => r.n >= MIN_N);
+  const crit = critT(tested.length);
+  let hi = null;
+  for (const r of tested) if (!hi || r.t > hi.t) hi = r;
+  return { tested: tested.length, crit, best: hi && hi.t >= crit ? hi : null };
+}
+
 /* Today's date (yyyy-mm-dd) where the instrument trades. */
 export function todayIn(tz, now = new Date()) {
   try {

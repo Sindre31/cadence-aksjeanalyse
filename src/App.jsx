@@ -148,6 +148,13 @@ const WINDOW_NONE_TIP = (w) => (w && w.tested
   ? `None of the ${w.tested} windows tested clears |t| ≥ ${w.crit.toFixed(1)} — the bar for comparing ${w.tested} at once.`
   : 'Too few observations to test.');
 
+/* A "best" bucket, or an explicit none when nothing clears the bar. */
+function BestChip({ label, row, test, suffix = '' }) {
+  return row
+    ? <StatChip label={label} value={row.key + suffix} sub={`edge ${row.edge} · t ${row.t}`} />
+    : <StatChip label={label} value="None" sub={test && test.tested ? `none clears |t| ≥ ${test.crit.toFixed(1)}` : 'too few sessions'} />;
+}
+
 function VerdictPill({ verdict }) {
   const cls = verdict === 'BUY' ? 'buy' : verdict === 'SELL' ? 'sell' : 'wait';
   return <span className={'verdict ' + cls}>{verdict}</span>;
@@ -499,11 +506,11 @@ export default function App() {
             <div className="hero-gauge">
               <Gauge value={rec.confidence} verdict={rec.verdict} />
               <div className="hero-stats">
-                <StatChip label="Best weekday" value={view.bestDay.key} sub={`edge ${view.bestDay.edge}`} />
-                {view.bestHour
-                  ? <StatChip label="Best hour" value={view.bestHour.key + ':00'} sub={`edge ${view.bestHour.edge}`} />
-                  : <StatChip label="Best month" value={view.bestMonth.key} sub={`edge ${view.bestMonth.edge}`} />}
-                <StatChip label="Best month" value={view.bestMonth.key} sub={`edge ${view.bestMonth.edge}`} />
+                <BestChip label="Best weekday" row={view.bestDay} test={view.bucketTests.day} />
+                {view.hour
+                  ? <BestChip label="Best hour" row={view.bestHour} test={view.bucketTests.hour} suffix=":00" />
+                  : <BestChip label="Best month" row={view.bestMonth} test={view.bucketTests.month} />}
+                <BestChip label="Best month" row={view.bestMonth} test={view.bucketTests.month} />
                 <StatChip label="Sessions" value={view.sampleSize.toLocaleString('en-GB')} sub={`${tf} sample`} />
               </div>
             </div>
@@ -523,7 +530,7 @@ export default function App() {
 
           {/* ---- weekday ---- */}
           <Card title="Best day of week" sub="Edge score by weekday" span={4}>
-            <BarChart rows={view.weekday} metric="edge" highlightKey={view.bestDay.key} max={100} />
+            <BarChart rows={view.weekday} metric="edge" highlightKey={view.bestDay && view.bestDay.key} max={100} />
           </Card>
 
           {/* ---- intraday ---- */}
@@ -535,12 +542,12 @@ export default function App() {
 
           {/* ---- month ---- */}
           <Card title="Seasonality" sub="Edge score by month" span={4}>
-            <ColumnChart rows={view.month} metric="edge" highlightKey={view.bestMonth.key} max={100} />
+            <ColumnChart rows={view.month} metric="edge" highlightKey={view.bestMonth && view.bestMonth.key} max={100} />
           </Card>
 
           {/* ---- return per period ---- */}
           <Card title="Average return" sub="Mean session return by weekday" span={4}>
-            <BarChart rows={view.weekday} metric="ret" highlightKey={view.bestDay.key} />
+            <BarChart rows={view.weekday} metric="ret" highlightKey={view.bestDay && view.bestDay.key} />
           </Card>
 
           {/* ---- volume / liquidity (hidden when no volume data, e.g. indices) ---- */}

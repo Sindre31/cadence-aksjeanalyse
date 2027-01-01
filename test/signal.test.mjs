@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { critT, pickWindows, liveEarnings, liveVerdict } from '../src/signal.js';
+import { critT, pickWindows, pickBucket, liveEarnings, liveVerdict } from '../src/signal.js';
 import { buildView } from '../src/datasource.js';
 
 const cell = (t, n = 100) => ({ e: 50, ret: t / 10, n, t });
@@ -41,6 +41,15 @@ test('without intraday bars the five weekdays are tested at the lower bar', () =
   assert.equal(w.best.hour, null);
 });
 
+test('a single-axis "best" bucket is named only above the bar for its own family', () => {
+  const months = Array.from({ length: 12 }, (_, i) => ({ key: 'M' + i, edge: 50, n: 60, t: i === 4 ? 2.7 : 0.1 }));
+  assert.equal(pickBucket(months).best, null);              // 12 months -> 2.87
+  months[4].t = 3.0;
+  assert.equal(pickBucket(months).best.key, 'M4');
+  const days = DAYS.map((key, i) => ({ key, edge: 50, n: 150, t: i === 0 ? 2.7 : 0 }));
+  assert.equal(pickBucket(days).best.key, 'Mon');           // 5 weekdays -> 2.58
+});
+
 const earn = (iso, daysUntil) => ({ kind: 'stock', next: { label: 'Q4 2026', date: 'x', iso, daysUntil } });
 
 test('the report countdown is counted from today, not from the import', () => {
@@ -73,6 +82,7 @@ test('a forced WAIT is lifted once the report is no longer ahead', () => {
 test('every published analytics file builds a view under the new rules', () => {
   const dir = new URL('../public/data/a/', import.meta.url);
   let views = 0, named = 0, heat = 0, heatNamed = 0;
+  const chips = { bestDay: 0, bestHour: 0, bestMonth: 0 };
   for (const f of readdirSync(dir)) {
     const a = JSON.parse(readFileSync(new URL(f, dir)));
     if (!a.tf) continue; // fund seasonality files
@@ -81,6 +91,7 @@ test('every published analytics file builds a view under the new rules', () => {
       const r = v.recommendation;
       views += 1;
       if (r.bestWindow || r.worstWindow) named += 1;
+      for (const k of ['bestDay', 'bestHour', 'bestMonth']) if (v[k]) chips[k] += 1;
       if (v.matrix) { heat += 1; if (r.bestWindow || r.worstWindow) heatNamed += 1; }
       for (const w of [r.bestWindow, r.worstWindow]) if (w) assert.ok(Math.abs(w.t) >= r.windowTest.crit);
       assert.ok(r.rationale.length > 0);
@@ -89,5 +100,6 @@ test('every published analytics file builds a view under the new rules', () => {
     }
   }
   console.log(`views ${views}, naming a window ${named} (${(100 * named / views).toFixed(1)}%); heatmap views ${heat}, naming ${heatNamed} (${(100 * heatNamed / heat).toFixed(1)}%)`);
+  console.log(`naming a best weekday ${(100 * chips.bestDay / views).toFixed(1)}%, month ${(100 * chips.bestMonth / views).toFixed(1)}%, hour ${(100 * chips.bestHour / heat).toFixed(1)}% of heatmap views`);
   assert.ok(views > 1000);
 });
